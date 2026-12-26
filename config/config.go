@@ -6,10 +6,12 @@ import (
 	"strconv"
 )
 
-// Config holds the application and database configuration.
+// Config holds the application, database, JWT, and CORS configuration.
 type Config struct {
 	App      AppConfig
 	Database DatabaseConfig
+	JWT      JWTConfig
+	CORS     CORSConfig
 }
 
 // AppConfig holds application-level configuration.
@@ -28,6 +30,17 @@ type DatabaseConfig struct {
 	SSLMode  string
 }
 
+// JWTConfig holds JWT signing configuration.
+type JWTConfig struct {
+	Secret   string
+	TTLHours int
+}
+
+// CORSConfig holds Cross-Origin Resource Sharing configuration.
+type CORSConfig struct {
+	AllowedOrigins string
+}
+
 // Load reads configuration from environment variables and returns a Config instance.
 func Load() (*Config, error) {
 	appPort, err := getEnvAsPort("APP_PORT", 3000)
@@ -36,6 +49,11 @@ func Load() (*Config, error) {
 	}
 
 	dbPort, err := getEnvAsPort("DB_PORT", 5432)
+	if err != nil {
+		return nil, err
+	}
+
+	jwtTTLHours, err := getEnvAsPositiveInt("JWT_TTL_HOURS", 24)
 	if err != nil {
 		return nil, err
 	}
@@ -52,6 +70,13 @@ func Load() (*Config, error) {
 			Password: os.Getenv("DB_PASSWORD"),
 			Name:     getEnv("DB_NAME", "campus_space"),
 			SSLMode:  getEnv("DB_SSLMODE", "disable"),
+		},
+		JWT: JWTConfig{
+			Secret:   os.Getenv("JWT_SECRET"),
+			TTLHours: jwtTTLHours,
+		},
+		CORS: CORSConfig{
+			AllowedOrigins: getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:3000"),
 		},
 	}
 
@@ -83,3 +108,20 @@ func getEnvAsPort(key string, defaultValue int) (int, error) {
 	return value, nil
 }
 
+func getEnvAsPositiveInt(key string, defaultValue int) (int, error) {
+	rawValue, exists := os.LookupEnv(key)
+	if !exists || rawValue == "" {
+		return defaultValue, nil
+	}
+
+	value, err := strconv.Atoi(rawValue)
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer value for %s: %w", key, err)
+	}
+
+	if value <= 0 {
+		return 0, fmt.Errorf("invalid positive integer for %s: %d", key, value)
+	}
+
+	return value, nil
+}

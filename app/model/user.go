@@ -13,10 +13,23 @@ type User struct {
 	CreatedAt    time.Time `json:"created_at" db:"created_at"`
 }
 
-// RegisterUserRequest adalah payload DTO untuk pembuatan user.
+// RegisterUserRequest adalah payload DTO untuk registrasi pengguna baru (role otomatis student).
 type RegisterUserRequest struct {
 	Name     string `json:"name"`
 	Email    string `json:"email"`
 	Password string `json:"password"`
-	Role     string `json:"role"`
+}
+
+// LoginRequest adalah payload DTO untuk autentikasi pengguna.
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+// AuthResponse adalah response DTO setelah login berhasil.
+type AuthResponse struct {
+	AccessToken string `json:"access_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int64  `json:"expires_in"`
+	User        *User  `json:"user"`
 }

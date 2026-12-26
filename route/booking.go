@@ -23,22 +23,21 @@ func NewBookingRoute(svc service.BookingService) *BookingRoute {
 	return &BookingRoute{service: svc}
 }
 
-// resolveActorID membaca identitas aktor dari request context (Locals) bila tersedia.
-// Fallback ke nilai body bersifat sementara untuk pengujian sebelum auth middleware diterapkan (bukan untuk produksi).
-func resolveActorID(c *fiber.Ctx, bodyID int64) int64 {
+// resolveActorID membaca identitas aktor terautentikasi dari request context (Locals).
+func resolveActorID(c *fiber.Ctx) (int64, bool) {
 	if val := c.Locals("user_id"); val != nil {
 		switch v := val.(type) {
 		case int64:
 			if v > 0 {
-				return v
+				return v, true
 			}
 		case int:
 			if v > 0 {
-				return int64(v)
+				return int64(v), true
 			}
 		}
 	}
-	return bodyID
+	return 0, false
 }
 
 // CreateBooking menangani pengajuan reservasi baru (POST /bookings) dengan header wajib Idempotency-Key.
@@ -56,7 +55,11 @@ func (h *BookingRoute) CreateBooking(c *fiber.Ctx) error {
 		return jsonError(c, fiber.StatusBadRequest, "Format JSON tidak valid", nil)
 	}
 
-	req.UserID = resolveActorID(c, req.UserID)
+	actorID, ok := resolveActorID(c)
+	if !ok {
+		return jsonError(c, fiber.StatusUnauthorized, "Autentikasi diperlukan", nil)
+	}
+	req.UserID = actorID
 
 	result, err := h.service.CreateBookingWithIdempotency(c.Context(), &req, idempotencyKey)
 	if err != nil {
@@ -226,7 +229,11 @@ func (h *BookingRoute) UpdateBookingStatus(c *fiber.Ctx) error {
 		return jsonError(c, fiber.StatusBadRequest, "Format JSON tidak valid", nil)
 	}
 
-	req.ActorID = resolveActorID(c, req.ActorID)
+	actorID, ok := resolveActorID(c)
+	if !ok {
+		return jsonError(c, fiber.StatusUnauthorized, "Autentikasi diperlukan", nil)
+	}
+	req.ActorID = actorID
 
 	if err := h.service.UpdateBookingStatus(c.Context(), id, &req); err != nil {
 		if errors.Is(err, service.ErrInvalidBookingID) ||

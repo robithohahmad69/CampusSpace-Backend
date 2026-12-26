@@ -8,16 +8,19 @@ import (
 	"github.com/Arvvvii/CampusSpace-Backend/middleware"
 )
 
-// RegisterRoutes menjadi pintu tunggal pendaftaran middleware (dasar, autentikasi, otorisasi)
+// RegisterRoutes menjadi pintu tunggal pendaftaran middleware (dasar, CORS, autentikasi, otorisasi)
 // serta seluruh endpoint aplikasi CampusSpace.
 func RegisterRoutes(
 	app *fiber.App,
 	userRepo repository.UserRepository,
+	authService service.AuthService,
 	roomService service.RoomService,
 	bookingService service.BookingService,
+	jwtSecret string,
+	corsAllowedOrigins string,
 ) {
-	middleware.Register(app)
-	auth := middleware.Authenticate(userRepo)
+	middleware.Register(app, corsAllowedOrigins)
+	auth := middleware.Authenticate(userRepo, jwtSecret)
 
 	// 1. Health Check (Publik)
 	app.Get("/", func(c *fiber.Ctx) error {
@@ -27,7 +30,14 @@ func RegisterRoutes(
 		})
 	})
 
-	// 2. Endpoint Rooms (Read publik; Create/Update/Soft Delete khusus admin)
+	// 2. Endpoint Auth (Register & Login publik; /me wajib autentikasi)
+	authRoute := NewAuthRoute(authService)
+	authGroup := app.Group("/auth")
+	authGroup.Post("/register", authRoute.Register)
+	authGroup.Post("/login", authRoute.Login)
+	authGroup.Get("/me", auth, authRoute.Me)
+
+	// 3. Endpoint Rooms (Read publik; Create/Update/Soft Delete khusus admin)
 	roomRoute := NewRoomRoute(roomService)
 	rooms := app.Group("/rooms")
 	rooms.Get("/", roomRoute.GetAllRooms)
@@ -36,7 +46,7 @@ func RegisterRoutes(
 	rooms.Put("/:id", auth, middleware.AuthorizeRoles("admin"), roomRoute.UpdateRoom)
 	rooms.Delete("/:id", auth, middleware.AuthorizeRoles("admin"), roomRoute.DeactivateRoom)
 
-	// 3. Endpoint Bookings (Availability publik; operasi lain wajib autentikasi + RBAC)
+	// 4. Endpoint Bookings (Availability publik; operasi lain wajib autentikasi + RBAC)
 	bookingRoute := NewBookingRoute(bookingService)
 	bookings := app.Group("/bookings")
 	bookings.Get("/availability", bookingRoute.CheckAvailability)

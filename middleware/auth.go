@@ -2,30 +2,46 @@ package middleware
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/Arvvvii/CampusSpace-Backend/app/repository"
+	"github.com/Arvvvii/CampusSpace-Backend/app/service"
 	"github.com/Arvvvii/CampusSpace-Backend/helper"
 )
 
-// Authenticate memverifikasi identitas pengguna aktif melalui header X-User-ID
-// lalu menyimpan user_id dan user_role ke dalam Fiber Locals untuk dipakai layer berikutnya.
-func Authenticate(userRepo repository.UserRepository) fiber.Handler {
+// Authenticate memverifikasi token JWT pada header Authorization: Bearer <token>,
+// memastikan pengguna masih aktif di database, lalu menyimpan user_id dan user_role ke Locals.
+func Authenticate(userRepo repository.UserRepository, jwtSecret string) fiber.Handler {
+	secretBytes := []byte(strings.TrimSpace(jwtSecret))
+
 	return func(c *fiber.Ctx) error {
-		rawID := strings.TrimSpace(c.Get("X-User-ID"))
-		if rawID == "" {
-			return helper.Error(c, fiber.StatusUnauthorized, "Autentikasi diperlukan: header X-User-ID wajib diisi", nil)
+		authHeader := strings.TrimSpace(c.Get(fiber.HeaderAuthorization))
+		if authHeader == "" {
+			return helper.Error(c, fiber.StatusUnauthorized, "Autentikasi diperlukan: header Authorization wajib diisi", nil)
 		}
 
-		userID, err := strconv.ParseInt(rawID, 10, 64)
-		if err != nil || userID <= 0 {
-			return helper.Error(c, fiber.StatusUnauthorized, "Autentikasi gagal: header X-User-ID harus berupa angka positif", nil)
+		parts := strings.SplitN(authHeader, " ", 2)
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || strings.TrimSpace(parts[1]) == "" {
+			return helper.Error(c, fiber.StatusUnauthorized, "Autentikasi gagal: format Authorization harus Bearer <token>", nil)
 		}
 
-		user, err := userRepo.GetByID(c.Context(), userID)
+		tokenStr := strings.TrimSpace(parts[1])
+		claims := &service.JWTClaims{}
+
+		token, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
+			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+				return nil, errors.New("unexpected signing method")
+			}
+			return secretBytes, nil
+		})
+		if err != nil || !token.Valid || claims.UserID <= 0 {
+			return helper.Error(c, fiber.StatusUnauthorized, "Autentikasi gagal: token tidak valid atau kedaluwarsa", nil)
+		}
+
+		user, err := userRepo.GetByID(c.Context(), claims.UserID)
 		if err != nil {
 			if errors.Is(err, repository.ErrUserNotFound) {
 				return helper.Error(c, fiber.StatusUnauthorized, "Autentikasi gagal: pengguna tidak ditemukan", nil)

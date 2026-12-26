@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -35,6 +36,10 @@ func run() error {
 	userRepo := repository.NewUserRepository(db)
 	bookingRepo := repository.NewBookingRepository(db)
 
+	authService, err := service.NewAuthService(userRepo, cfg.JWT.Secret, time.Duration(cfg.JWT.TTLHours)*time.Hour)
+	if err != nil {
+		return fmt.Errorf("failed to initialize auth service: %w", err)
+	}
 	roomService := service.NewRoomService(roomRepo)
 	bookingService := service.NewBookingService(bookingRepo, userRepo, roomRepo)
 
@@ -42,7 +47,15 @@ func run() error {
 		AppName: cfg.App.Name,
 	})
 
-	route.RegisterRoutes(app, userRepo, roomService, bookingService)
+	route.RegisterRoutes(
+		app,
+		userRepo,
+		authService,
+		roomService,
+		bookingService,
+		cfg.JWT.Secret,
+		cfg.CORS.AllowedOrigins,
+	)
 
 	addr := fmt.Sprintf(":%d", cfg.App.Port)
 	if err := app.Listen(addr); err != nil {

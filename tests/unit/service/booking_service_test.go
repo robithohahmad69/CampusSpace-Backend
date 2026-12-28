@@ -122,6 +122,11 @@ func (m *mockUserRepository) GetByID(ctx context.Context, id int64) (*model.User
 func (m *mockUserRepository) GetByEmail(ctx context.Context, email string) (*model.User, error) {
 	return nil, nil
 }
+func (m *mockUserRepository) GetAll(ctx context.Context) ([]model.User, error) { return nil, nil }
+func (m *mockUserRepository) UpdateStatus(ctx context.Context, id int64, isActive bool) error {
+	return nil
+}
+func (m *mockUserRepository) UpdateRole(ctx context.Context, id int64, role string) error { return nil }
 
 type mockBookingRoomRepository struct {
 	getByIDFunc func(ctx context.Context, id int64) (*model.Room, error)

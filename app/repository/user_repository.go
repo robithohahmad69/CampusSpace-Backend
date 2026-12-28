@@ -22,8 +22,11 @@ var (
 // UserRepository mendefinisikan kontrak operasi akses data tabel users pada PostgreSQL.
 type UserRepository interface {
 	Create(ctx context.Context, user *model.User) error
+	GetAll(ctx context.Context) ([]model.User, error)
 	GetByID(ctx context.Context, id int64) (*model.User, error)
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
+	UpdateStatus(ctx context.Context, id int64, isActive bool) error
+	UpdateRole(ctx context.Context, id int64, role string) error
 }
 
 type userRepository struct {
@@ -70,6 +73,44 @@ func (r *userRepository) Create(ctx context.Context, user *model.User) error {
 	}
 
 	return nil
+}
+
+// GetAll mengambil seluruh daftar pengguna diurutkan berdasarkan id ascending.
+func (r *userRepository) GetAll(ctx context.Context) ([]model.User, error) {
+	query := `
+		SELECT id, name, email, password_hash, role, is_active, created_at
+		FROM users
+		ORDER BY id ASC
+	`
+
+	rows, err := r.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	users := make([]model.User, 0)
+	for rows.Next() {
+		var user model.User
+		if err := rows.Scan(
+			&user.ID,
+			&user.Name,
+			&user.Email,
+			&user.PasswordHash,
+			&user.Role,
+			&user.IsActive,
+			&user.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return users, nil
 }
 
 // GetByID mengambil satu data pengguna berdasarkan ID.
@@ -126,4 +167,56 @@ func (r *userRepository) GetByEmail(ctx context.Context, email string) (*model.U
 	}
 
 	return &user, nil
+}
+
+// UpdateStatus mengubah status aktif/nonaktif akun pengguna.
+func (r *userRepository) UpdateStatus(ctx context.Context, id int64, isActive bool) error {
+	query := `
+		UPDATE users
+		SET is_active = $1
+		WHERE id = $2
+	`
+
+	res, err := r.db.ExecContext(ctx, query, isActive, id)
+	if err != nil {
+		return err
+	}
+
+	rowsAffected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return ErrUserNotFound
+	}
+
+	return nil
+}
+
+// UpdateRole mengubah role pengguna (student, approver, atau admin).
+func (r *userRepository) UpdateRole(ctx context.Context, id int64, role string) error {
+	query := `
+		UPDATE users
+		SET role = $1
+		WHERE id = $2
+	`
+
+	res, err := r.db.ExecContext(ctx, query, role, id)
+	if err != nil {
+		var stateErr sqlStateGetter
+		if errors.As(err, &stateErr) && stateErr.SQLState() == "23514" {
+			return ErrInvalidUserRole
+		}
+		return err
+	}
+
+	rowsAffected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return ErrUserNotFound
+	}
+
+	return nil
 }

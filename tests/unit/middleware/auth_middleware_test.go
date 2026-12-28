@@ -30,6 +30,9 @@ func (s *stubUserRepo) GetByID(ctx context.Context, id int64) (*model.User, erro
 	}
 	return nil, repository.ErrUserNotFound
 }
+func (s *stubUserRepo) GetAll(ctx context.Context) ([]model.User, error)                { return nil, nil }
+func (s *stubUserRepo) UpdateStatus(ctx context.Context, id int64, isActive bool) error { return nil }
+func (s *stubUserRepo) UpdateRole(ctx context.Context, id int64, role string) error     { return nil }
 
 func makeTestJWT(t *testing.T, secret string, userID int64, role string, expOffset time.Duration) string {
 	t.Helper()

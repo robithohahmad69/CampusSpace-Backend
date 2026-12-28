@@ -34,12 +34,14 @@ func run() error {
 
 	roomRepo := repository.NewRoomRepository(db)
 	userRepo := repository.NewUserRepository(db)
+	approverRoomRepo := repository.NewApproverRoomRepository(db)
 	bookingRepo := repository.NewBookingRepository(db)
 
 	authService, err := service.NewAuthService(userRepo, cfg.JWT.Secret, time.Duration(cfg.JWT.TTLHours)*time.Hour)
 	if err != nil {
 		return fmt.Errorf("failed to initialize auth service: %w", err)
 	}
+	userService := service.NewUserService(userRepo, roomRepo, approverRoomRepo)
 	roomService := service.NewRoomService(roomRepo)
 	bookingService := service.NewBookingService(bookingRepo, userRepo, roomRepo)
 
@@ -51,6 +53,7 @@ func run() error {
 		app,
 		userRepo,
 		authService,
+		userService,
 		roomService,
 		bookingService,
 		cfg.JWT.Secret,

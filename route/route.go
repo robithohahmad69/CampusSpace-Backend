@@ -14,6 +14,7 @@ func RegisterRoutes(
 	app *fiber.App,
 	userRepo repository.UserRepository,
 	authService service.AuthService,
+	userService service.UserService,
 	roomService service.RoomService,
 	bookingService service.BookingService,
 	jwtSecret string,
@@ -21,6 +22,7 @@ func RegisterRoutes(
 ) {
 	middleware.Register(app, corsAllowedOrigins)
 	auth := middleware.Authenticate(userRepo, jwtSecret)
+	adminOnly := middleware.AuthorizeRoles("admin")
 
 	// 1. Health Check (Publik)
 	app.Get("/", func(c *fiber.Ctx) error {
@@ -37,16 +39,28 @@ func RegisterRoutes(
 	authGroup.Post("/login", authRoute.Login)
 	authGroup.Get("/me", auth, authRoute.Me)
 
-	// 3. Endpoint Rooms (Read publik; Create/Update/Soft Delete khusus admin)
+	// 3. Endpoint Manajemen User & Approver Rooms (Khusus admin)
+	userRoute := NewUserRoute(userService)
+	users := app.Group("/users", auth, adminOnly)
+	users.Get("/", userRoute.GetAllUsers)
+	users.Patch("/:id/status", userRoute.UpdateUserStatus)
+	users.Patch("/:id/role", userRoute.UpdateUserRole)
+
+	approverRooms := app.Group("/approver-rooms", auth, adminOnly)
+	approverRooms.Get("/", userRoute.GetAllApproverRooms)
+	approverRooms.Post("/", userRoute.AssignApproverRoom)
+	approverRooms.Delete("/:id", userRoute.RemoveApproverRoom)
+
+	// 4. Endpoint Rooms (Read publik; Create/Update/Soft Delete khusus admin)
 	roomRoute := NewRoomRoute(roomService)
 	rooms := app.Group("/rooms")
 	rooms.Get("/", roomRoute.GetAllRooms)
 	rooms.Get("/:id", roomRoute.GetRoomByID)
-	rooms.Post("/", auth, middleware.AuthorizeRoles("admin"), roomRoute.CreateRoom)
-	rooms.Put("/:id", auth, middleware.AuthorizeRoles("admin"), roomRoute.UpdateRoom)
-	rooms.Delete("/:id", auth, middleware.AuthorizeRoles("admin"), roomRoute.DeactivateRoom)
+	rooms.Post("/", auth, adminOnly, roomRoute.CreateRoom)
+	rooms.Put("/:id", auth, adminOnly, roomRoute.UpdateRoom)
+	rooms.Delete("/:id", auth, adminOnly, roomRoute.DeactivateRoom)
 
-	// 4. Endpoint Bookings (Availability publik; operasi lain wajib autentikasi + RBAC)
+	// 5. Endpoint Bookings (Availability publik; operasi lain wajib autentikasi + RBAC)
 	bookingRoute := NewBookingRoute(bookingService)
 	bookings := app.Group("/bookings")
 	bookings.Get("/availability", bookingRoute.CheckAvailability)

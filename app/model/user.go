@@ -33,3 +33,19 @@ type AuthResponse struct {
 	ExpiresIn   int64  `json:"expires_in"`
 	User        *User  `json:"user"`
 }
+
+// UpdateUserStatusRequest adalah payload DTO untuk mengaktifkan atau menonaktifkan akun pengguna.
+type UpdateUserStatusRequest struct {
+	IsActive *bool `json:"is_active"`
+}
+
+// UpdateUserRoleRequest adalah payload DTO untuk mengubah role pengguna.
+type UpdateUserRoleRequest struct {
+	Role string `json:"role"`
+}
+
+// AssignApproverRoomRequest adalah payload DTO untuk menugaskan approver ke suatu ruangan.
+type AssignApproverRoomRequest struct {
+	ApproverID int64 `json:"approver_id"`
+	RoomID     int64 `json:"room_id"`
+}

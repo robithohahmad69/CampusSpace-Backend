@@ -39,6 +39,11 @@ func (s *stubAuthUserRepo) GetByEmail(ctx context.Context, email string) (*model
 	}
 	return nil, repository.ErrUserNotFound
 }
+func (s *stubAuthUserRepo) GetAll(ctx context.Context) ([]model.User, error) { return nil, nil }
+func (s *stubAuthUserRepo) UpdateStatus(ctx context.Context, id int64, isActive bool) error {
+	return nil
+}
+func (s *stubAuthUserRepo) UpdateRole(ctx context.Context, id int64, role string) error { return nil }
 
 func TestAuthService_Register(t *testing.T) {
 	secret := "test-jwt-secret-key-minimal-32-chars"

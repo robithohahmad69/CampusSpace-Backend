@@ -55,6 +55,7 @@ type BookingRepository interface {
 	GetAll(ctx context.Context) ([]model.Booking, error)
 	GetByUserID(ctx context.Context, userID int64) ([]model.Booking, error)
 	GetByRoomID(ctx context.Context, roomID int64) ([]model.Booking, error)
+	GetByApproverID(ctx context.Context, approverID int64) ([]model.Booking, error)
 	CheckAvailability(ctx context.Context, roomID int64, startTime, endTime time.Time, excludeBookingID ...int64) (bool, error)
 	UpdateStatus(ctx context.Context, bookingID int64, toStatus string, log *model.BookingLog) error
 	GetLogsByBookingID(ctx context.Context, bookingID int64) ([]model.BookingLog, error)
@@ -510,6 +511,25 @@ func (r *bookingRepository) GetByRoomID(ctx context.Context, roomID int64) ([]mo
 	`
 
 	rows, err := r.db.QueryContext(ctx, query, roomID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanBookings(rows)
+}
+
+// GetByApproverID mengambil daftar booking pada ruangan-ruangan yang ditugaskan kepada approver tertentu.
+func (r *bookingRepository) GetByApproverID(ctx context.Context, approverID int64) ([]model.Booking, error) {
+	query := `
+		SELECT b.id, b.user_id, b.room_id, b.purpose, b.start_time, b.end_time, b.status, b.created_at, b.updated_at
+		FROM bookings b
+		INNER JOIN approver_rooms ar ON ar.room_id = b.room_id
+		WHERE ar.approver_id = $1
+		ORDER BY b.id DESC
+	`
+
+	rows, err := r.db.QueryContext(ctx, query, approverID)
 	if err != nil {
 		return nil, err
 	}

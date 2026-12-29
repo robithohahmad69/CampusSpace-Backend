@@ -22,6 +22,7 @@ type mockBookingRepository struct {
 	updateStatusFunc                 func(ctx context.Context, bookingID int64, toStatus string, log *model.BookingLog) error
 	getLogsByBookingIDFunc           func(ctx context.Context, bookingID int64) ([]model.BookingLog, error)
 	isApproverAssignedFunc           func(ctx context.Context, approverID, roomID int64) (bool, error)
+	getByApproverIDFunc              func(ctx context.Context, approverID int64) ([]model.Booking, error)
 }
 
 func (m *mockBookingRepository) CreateWithLock(ctx context.Context, booking *model.Booking, initialLog *model.BookingLog) error {
@@ -72,6 +73,13 @@ func (m *mockBookingRepository) GetByUserID(ctx context.Context, userID int64) (
 func (m *mockBookingRepository) GetByRoomID(ctx context.Context, roomID int64) ([]model.Booking, error) {
 	if m.getByRoomIDFunc != nil {
 		return m.getByRoomIDFunc(ctx, roomID)
+	}
+	return nil, nil
+}
+
+func (m *mockBookingRepository) GetByApproverID(ctx context.Context, approverID int64) ([]model.Booking, error) {
+	if m.getByApproverIDFunc != nil {
+		return m.getByApproverIDFunc(ctx, approverID)
 	}
 	return nil, nil
 }
@@ -497,6 +505,78 @@ func TestUpdateBookingStatus_RBACAndTransitions(t *testing.T) {
 		svc := service.NewBookingService(bookingRepo, userRepo, &mockBookingRoomRepository{})
 		if err := svc.UpdateBookingStatus(ctx, 1, &model.UpdateBookingStatusRequest{ActorID: 2, Status: "approved"}); err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+}
+func TestBookingService_ReadPrivacy(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("student cannot view another student's booking detail or filter", func(t *testing.T) {
+		bookingRepo := &mockBookingRepository{
+			getByIDFunc: func(ctx context.Context, id int64) (*model.Booking, error) {
+				return &model.Booking{ID: id, UserID: 2, RoomID: 1, Status: "pending"}, nil
+			},
+		}
+		svc := service.NewBookingService(bookingRepo, &mockUserRepository{}, &mockBookingRoomRepository{})
+
+		if _, err := svc.GetBookingByIDForActor(ctx, 1, "student", 10); !errors.Is(err, service.ErrForbiddenRead) {
+			t.Errorf("expected ErrForbiddenRead on detail, got %v", err)
+		}
+
+		otherUser := int64(2)
+		if _, err := svc.ListBookingsForActor(ctx, 1, "student", &otherUser, nil); !errors.Is(err, service.ErrForbiddenRead) {
+			t.Errorf("expected ErrForbiddenRead on user_id filter, got %v", err)
+		}
+	})
+
+	t.Run("student can view own booking detail and logs", func(t *testing.T) {
+		bookingRepo := &mockBookingRepository{
+			getByIDFunc: func(ctx context.Context, id int64) (*model.Booking, error) {
+				return &model.Booking{ID: id, UserID: 1, RoomID: 1, Status: "pending"}, nil
+			},
+			getLogsByBookingIDFunc: func(ctx context.Context, bookingID int64) ([]model.BookingLog, error) {
+				return []model.BookingLog{{ID: 1, BookingID: bookingID, ToStatus: "pending"}}, nil
+			},
+		}
+		svc := service.NewBookingService(bookingRepo, &mockUserRepository{}, &mockBookingRoomRepository{})
+
+		if _, err := svc.GetBookingByIDForActor(ctx, 1, "student", 10); err != nil {
+			t.Fatalf("unexpected error on own detail: %v", err)
+		}
+		if logs, err := svc.GetBookingLogsForActor(ctx, 1, "student", 10); err != nil || len(logs) != 1 {
+			t.Fatalf("unexpected error or logs: %v, %+v", err, logs)
+		}
+	})
+
+	t.Run("approver can only view bookings for assigned rooms", func(t *testing.T) {
+		bookingRepo := &mockBookingRepository{
+			getByIDFunc: func(ctx context.Context, id int64) (*model.Booking, error) {
+				return &model.Booking{ID: id, UserID: 1, RoomID: 5, Status: "pending"}, nil
+			},
+			isApproverAssignedFunc: func(ctx context.Context, approverID, roomID int64) (bool, error) {
+				return roomID == 5 && approverID == 2, nil
+			},
+		}
+		svc := service.NewBookingService(bookingRepo, &mockUserRepository{}, &mockBookingRoomRepository{})
+
+		if _, err := svc.GetBookingByIDForActor(ctx, 2, "approver", 10); err != nil {
+			t.Fatalf("expected assigned approver to succeed, got %v", err)
+		}
+		if _, err := svc.GetBookingByIDForActor(ctx, 99, "approver", 10); !errors.Is(err, service.ErrApproverNotAssigned) {
+			t.Errorf("expected ErrApproverNotAssigned, got %v", err)
+		}
+	})
+
+	t.Run("admin can view any booking", func(t *testing.T) {
+		bookingRepo := &mockBookingRepository{
+			getByIDFunc: func(ctx context.Context, id int64) (*model.Booking, error) {
+				return &model.Booking{ID: id, UserID: 1, RoomID: 5, Status: "pending"}, nil
+			},
+		}
+		svc := service.NewBookingService(bookingRepo, &mockUserRepository{}, &mockBookingRoomRepository{})
+
+		if _, err := svc.GetBookingByIDForActor(ctx, 3, "admin", 10); err != nil {
+			t.Fatalf("expected admin to succeed, got %v", err)
 		}
 	})
 }

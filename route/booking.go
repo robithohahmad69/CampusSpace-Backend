@@ -40,6 +40,16 @@ func resolveActorID(c *fiber.Ctx) (int64, bool) {
 	return 0, false
 }
 
+// resolveActorRole membaca role aktor terautentikasi dari request context (Locals).
+func resolveActorRole(c *fiber.Ctx) (string, bool) {
+	role, ok := c.Locals("user_role").(string)
+	role = strings.TrimSpace(role)
+	if !ok || role == "" {
+		return "", false
+	}
+	return role, true
+}
+
 // CreateBooking menangani pengajuan reservasi baru (POST /bookings) dengan header wajib Idempotency-Key.
 func (h *BookingRoute) CreateBooking(c *fiber.Ctx) error {
 	idempotencyKey := strings.TrimSpace(c.Get("Idempotency-Key"))
@@ -153,8 +163,14 @@ func (h *BookingRoute) CheckAvailability(c *fiber.Ctx) error {
 	})
 }
 
-// GetAllBookings mengambil daftar booking dengan filter opsional tunggal (?user_id=1 atau ?room_id=2).
+// GetAllBookings mengambil daftar booking sesuai hak akses role dengan filter opsional tunggal (?user_id=1 atau ?room_id=2).
 func (h *BookingRoute) GetAllBookings(c *fiber.Ctx) error {
+	actorID, okID := resolveActorID(c)
+	actorRole, okRole := resolveActorRole(c)
+	if !okID || !okRole {
+		return jsonError(c, fiber.StatusUnauthorized, "Autentikasi diperlukan", nil)
+	}
+
 	queryArgs := c.Request().URI().QueryArgs()
 	hasUserID := queryArgs.Has("user_id")
 	hasRoomID := queryArgs.Has("room_id")
@@ -163,52 +179,60 @@ func (h *BookingRoute) GetAllBookings(c *fiber.Ctx) error {
 		return jsonError(c, fiber.StatusBadRequest, "Parameter user_id dan room_id tidak boleh dikirim bersamaan", nil)
 	}
 
+	var filterUserID *int64
 	if hasUserID {
 		userID, err := strconv.ParseInt(c.Query("user_id"), 10, 64)
 		if err != nil || userID <= 0 {
 			return jsonError(c, fiber.StatusBadRequest, "Parameter user_id tidak valid", nil)
 		}
-
-		bookings, err := h.service.GetBookingsByUserID(c.Context(), userID)
-		if err != nil {
-			return jsonError(c, fiber.StatusInternalServerError, "Gagal mengambil daftar reservasi pengguna", nil)
-		}
-		return jsonSuccess(c, fiber.StatusOK, "Daftar reservasi pengguna berhasil diambil", bookings)
+		filterUserID = &userID
 	}
 
+	var filterRoomID *int64
 	if hasRoomID {
 		roomID, err := strconv.ParseInt(c.Query("room_id"), 10, 64)
 		if err != nil || roomID <= 0 {
 			return jsonError(c, fiber.StatusBadRequest, "Parameter room_id tidak valid", nil)
 		}
-
-		bookings, err := h.service.GetBookingsByRoomID(c.Context(), roomID)
-		if err != nil {
-			return jsonError(c, fiber.StatusInternalServerError, "Gagal mengambil daftar reservasi ruangan", nil)
-		}
-		return jsonSuccess(c, fiber.StatusOK, "Daftar reservasi ruangan berhasil diambil", bookings)
+		filterRoomID = &roomID
 	}
 
-	bookings, err := h.service.GetAllBookings(c.Context())
+	bookings, err := h.service.ListBookingsForActor(c.Context(), actorID, actorRole, filterUserID, filterRoomID)
 	if err != nil {
-		return jsonError(c, fiber.StatusInternalServerError, "Gagal mengambil seluruh data reservasi", nil)
+		if errors.Is(err, service.ErrForbiddenRead) ||
+			errors.Is(err, service.ErrApproverNotAssigned) ||
+			errors.Is(err, service.ErrForbiddenRole) {
+			return jsonError(c, fiber.StatusForbidden, "Akses ditolak untuk melihat daftar reservasi tersebut", err.Error())
+		}
+		return jsonError(c, fiber.StatusInternalServerError, "Gagal mengambil daftar reservasi", nil)
 	}
 
-	return jsonSuccess(c, fiber.StatusOK, "Daftar seluruh reservasi berhasil diambil", bookings)
+	return jsonSuccess(c, fiber.StatusOK, "Daftar reservasi berhasil diambil", bookings)
 }
 
-// GetBookingByID mengambil detail satu booking berdasarkan ID (GET /bookings/:id).
+// GetBookingByID mengambil detail satu booking berdasarkan ID sesuai hak akses role (GET /bookings/:id).
 func (h *BookingRoute) GetBookingByID(c *fiber.Ctx) error {
+	actorID, okID := resolveActorID(c)
+	actorRole, okRole := resolveActorRole(c)
+	if !okID || !okRole {
+		return jsonError(c, fiber.StatusUnauthorized, "Autentikasi diperlukan", nil)
+	}
+
 	idParam := c.Params("id")
 	id, err := strconv.ParseInt(idParam, 10, 64)
 	if err != nil || id <= 0 {
 		return jsonError(c, fiber.StatusBadRequest, "ID booking tidak valid", nil)
 	}
 
-	booking, err := h.service.GetBookingByID(c.Context(), id)
+	booking, err := h.service.GetBookingByIDForActor(c.Context(), actorID, actorRole, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrBookingNotFound) {
 			return jsonError(c, fiber.StatusNotFound, "Data reservasi tidak ditemukan", nil)
+		}
+		if errors.Is(err, service.ErrForbiddenRead) ||
+			errors.Is(err, service.ErrApproverNotAssigned) ||
+			errors.Is(err, service.ErrForbiddenRole) {
+			return jsonError(c, fiber.StatusForbidden, "Akses ditolak untuk melihat detail reservasi ini", err.Error())
 		}
 		return jsonError(c, fiber.StatusInternalServerError, "Gagal mengambil data reservasi", nil)
 	}
@@ -264,18 +288,29 @@ func (h *BookingRoute) UpdateBookingStatus(c *fiber.Ctx) error {
 	return jsonSuccess(c, fiber.StatusOK, "Status reservasi berhasil diperbarui", nil)
 }
 
-// GetBookingLogs mengambil riwayat kronologis audit log status reservasi (GET /bookings/:id/logs).
+// GetBookingLogs mengambil riwayat kronologis audit log status reservasi sesuai hak akses role (GET /bookings/:id/logs).
 func (h *BookingRoute) GetBookingLogs(c *fiber.Ctx) error {
+	actorID, okID := resolveActorID(c)
+	actorRole, okRole := resolveActorRole(c)
+	if !okID || !okRole {
+		return jsonError(c, fiber.StatusUnauthorized, "Autentikasi diperlukan", nil)
+	}
+
 	idParam := c.Params("id")
 	id, err := strconv.ParseInt(idParam, 10, 64)
 	if err != nil || id <= 0 {
 		return jsonError(c, fiber.StatusBadRequest, "ID booking tidak valid", nil)
 	}
 
-	logs, err := h.service.GetBookingLogs(c.Context(), id)
+	logs, err := h.service.GetBookingLogsForActor(c.Context(), actorID, actorRole, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrBookingNotFound) {
 			return jsonError(c, fiber.StatusNotFound, "Data reservasi tidak ditemukan", nil)
+		}
+		if errors.Is(err, service.ErrForbiddenRead) ||
+			errors.Is(err, service.ErrApproverNotAssigned) ||
+			errors.Is(err, service.ErrForbiddenRole) {
+			return jsonError(c, fiber.StatusForbidden, "Akses ditolak untuk melihat riwayat audit reservasi ini", err.Error())
 		}
 		return jsonError(c, fiber.StatusInternalServerError, "Gagal mengambil riwayat audit reservasi", nil)
 	}

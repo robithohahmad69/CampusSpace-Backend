@@ -61,6 +61,9 @@ var (
 
 	// ErrIdempotencyKeyTooLong menandakan panjang Idempotency-Key melebihi batas 128 karakter.
 	ErrIdempotencyKeyTooLong = errors.New("idempotency key must not exceed 128 characters")
+
+	// ErrForbiddenRead menandakan aktor tidak memiliki izin untuk membaca data booking tersebut.
+	ErrForbiddenRead = errors.New("actor is not authorized to view this booking data")
 )
 
 // approverRoomChecker memungkinkan pengecekan IsApproverAssigned tanpa memodifikasi kontrak repository di branch paralel.
@@ -79,6 +82,9 @@ type BookingService interface {
 	CheckRoomAvailability(ctx context.Context, roomID int64, startTime, endTime time.Time) (bool, error)
 	UpdateBookingStatus(ctx context.Context, bookingID int64, req *model.UpdateBookingStatusRequest) error
 	GetBookingLogs(ctx context.Context, bookingID int64) ([]model.BookingLog, error)
+	ListBookingsForActor(ctx context.Context, actorID int64, actorRole string, filterUserID, filterRoomID *int64) ([]model.Booking, error)
+	GetBookingByIDForActor(ctx context.Context, actorID int64, actorRole string, bookingID int64) (*model.Booking, error)
+	GetBookingLogsForActor(ctx context.Context, actorID int64, actorRole string, bookingID int64) ([]model.BookingLog, error)
 }
 
 type bookingService struct {
@@ -409,6 +415,96 @@ func (s *bookingService) GetBookingLogs(ctx context.Context, bookingID int64) ([
 		return nil, ErrInvalidBookingID
 	}
 	if _, err := s.bookingRepo.GetByID(ctx, bookingID); err != nil {
+		return nil, err
+	}
+	return s.bookingRepo.GetLogsByBookingID(ctx, bookingID)
+}
+func (s *bookingService) authorizeBookingRead(ctx context.Context, actorID int64, actorRole string, booking *model.Booking) error {
+	switch actorRole {
+	case "admin":
+		return nil
+	case "student":
+		if booking.UserID != actorID {
+			return ErrForbiddenRead
+		}
+		return nil
+	case "approver":
+		assigned, err := s.bookingRepo.IsApproverAssigned(ctx, actorID, booking.RoomID)
+		if err != nil {
+			return err
+		}
+		if !assigned {
+			return ErrApproverNotAssigned
+		}
+		return nil
+	default:
+		return ErrForbiddenRole
+	}
+}
+
+func (s *bookingService) ListBookingsForActor(
+	ctx context.Context,
+	actorID int64,
+	actorRole string,
+	filterUserID, filterRoomID *int64,
+) ([]model.Booking, error) {
+	switch actorRole {
+	case "admin":
+		if filterUserID != nil {
+			return s.GetBookingsByUserID(ctx, *filterUserID)
+		}
+		if filterRoomID != nil {
+			return s.GetBookingsByRoomID(ctx, *filterRoomID)
+		}
+		return s.GetAllBookings(ctx)
+
+	case "student":
+		if filterRoomID != nil {
+			return nil, ErrForbiddenRead
+		}
+		if filterUserID != nil && *filterUserID != actorID {
+			return nil, ErrForbiddenRead
+		}
+		return s.GetBookingsByUserID(ctx, actorID)
+
+	case "approver":
+		if filterUserID != nil {
+			return nil, ErrForbiddenRead
+		}
+		if filterRoomID != nil {
+			assigned, err := s.bookingRepo.IsApproverAssigned(ctx, actorID, *filterRoomID)
+			if err != nil {
+				return nil, err
+			}
+			if !assigned {
+				return nil, ErrApproverNotAssigned
+			}
+			return s.GetBookingsByRoomID(ctx, *filterRoomID)
+		}
+		return s.bookingRepo.GetByApproverID(ctx, actorID)
+
+	default:
+		return nil, ErrForbiddenRole
+	}
+}
+
+func (s *bookingService) GetBookingByIDForActor(ctx context.Context, actorID int64, actorRole string, bookingID int64) (*model.Booking, error) {
+	booking, err := s.GetBookingByID(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.authorizeBookingRead(ctx, actorID, actorRole, booking); err != nil {
+		return nil, err
+	}
+	return booking, nil
+}
+
+func (s *bookingService) GetBookingLogsForActor(ctx context.Context, actorID int64, actorRole string, bookingID int64) ([]model.BookingLog, error) {
+	booking, err := s.GetBookingByID(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.authorizeBookingRead(ctx, actorID, actorRole, booking); err != nil {
 		return nil, err
 	}
 	return s.bookingRepo.GetLogsByBookingID(ctx, bookingID)

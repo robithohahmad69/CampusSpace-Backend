@@ -43,6 +43,8 @@ type CORSConfig struct {
 
 // Load reads configuration from environment variables and returns a Config instance.
 func Load() (*Config, error) {
+	_ = loadDotEnv(".env")
+
 	appPort, err := getEnvAsPort("APP_PORT", 3000)
 	if err != nil {
 		return nil, err

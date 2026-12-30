@@ -3,6 +3,7 @@ package route
 import (
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -30,14 +31,59 @@ func NewRoomRoute(svc service.RoomService) *RoomRoute {
 	return &RoomRoute{service: svc}
 }
 
-// GetAllRooms mengambil daftar seluruh ruangan (GET /rooms).
+// parsePaginationParams membaca query opsional ?page= dan ?limit= dengan validasi angka positif.
+func parsePaginationParams(c *fiber.Ctx) (int, int, error) {
+	queryArgs := c.Request().URI().QueryArgs()
+	page := 1
+	limit := 20
+
+	if queryArgs.Has("page") {
+		p, err := strconv.Atoi(strings.TrimSpace(c.Query("page")))
+		if err != nil || p <= 0 {
+			return 0, 0, errors.New("parameter page harus berupa angka bulat positif")
+		}
+		page = p
+	}
+	if queryArgs.Has("limit") {
+		l, err := strconv.Atoi(strings.TrimSpace(c.Query("limit")))
+		if err != nil || l <= 0 {
+			return 0, 0, errors.New("parameter limit harus berupa angka bulat positif")
+		}
+		limit = l
+	}
+
+	return page, limit, nil
+}
+
+// GetAllRooms mengambil daftar ruangan dengan dukungan ?search=, ?is_active=, ?page=, dan ?limit= (GET /rooms).
 func (h *RoomRoute) GetAllRooms(c *fiber.Ctx) error {
-	rooms, err := h.service.GetAllRooms(c.Context())
+	page, limit, err := parsePaginationParams(c)
+	if err != nil {
+		return jsonError(c, fiber.StatusBadRequest, err.Error(), nil)
+	}
+
+	var isActive *bool
+	if c.Request().URI().QueryArgs().Has("is_active") {
+		parsed, err := strconv.ParseBool(strings.TrimSpace(c.Query("is_active")))
+		if err != nil {
+			return jsonError(c, fiber.StatusBadRequest, "Parameter is_active harus bernilai true atau false", nil)
+		}
+		isActive = &parsed
+	}
+
+	filter := model.RoomFilter{
+		Search:   strings.TrimSpace(c.Query("search")),
+		IsActive: isActive,
+		Page:     page,
+		Limit:    limit,
+	}
+
+	result, err := h.service.ListRooms(c.Context(), filter)
 	if err != nil {
 		return jsonError(c, fiber.StatusInternalServerError, "Gagal mengambil daftar ruangan", nil)
 	}
 
-	return jsonSuccess(c, fiber.StatusOK, "Daftar ruangan berhasil diambil", rooms)
+	return jsonSuccess(c, fiber.StatusOK, "Daftar ruangan berhasil diambil", result)
 }
 
 // GetRoomByID mengambil satu ruangan berdasarkan ID (GET /rooms/:id).

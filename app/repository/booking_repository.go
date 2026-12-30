@@ -56,6 +56,7 @@ type BookingRepository interface {
 	GetByUserID(ctx context.Context, userID int64) ([]model.Booking, error)
 	GetByRoomID(ctx context.Context, roomID int64) ([]model.Booking, error)
 	GetByApproverID(ctx context.Context, approverID int64) ([]model.Booking, error)
+	List(ctx context.Context, filter model.BookingFilter) ([]model.Booking, int64, error)
 	CheckAvailability(ctx context.Context, roomID int64, startTime, endTime time.Time, excludeBookingID ...int64) (bool, error)
 	UpdateStatus(ctx context.Context, bookingID int64, toStatus string, log *model.BookingLog) error
 	GetLogsByBookingID(ctx context.Context, bookingID int64) ([]model.BookingLog, error)
@@ -536,6 +537,70 @@ func (r *bookingRepository) GetByApproverID(ctx context.Context, approverID int6
 	defer rows.Close()
 
 	return scanBookings(rows)
+}
+
+// List mengambil daftar booking dengan filter fleksibel (user_id, room_id, approver_id, status) dan pagination.
+func (r *bookingRepository) List(ctx context.Context, filter model.BookingFilter) ([]model.Booking, int64, error) {
+	page, limit := model.NormalizePagination(filter.Page, filter.Limit)
+	offset := (page - 1) * limit
+
+	conditions := make([]string, 0)
+	args := make([]any, 0)
+	argIdx := 1
+
+	if filter.UserID != nil {
+		conditions = append(conditions, fmt.Sprintf("b.user_id = $%d", argIdx))
+		args = append(args, *filter.UserID)
+		argIdx++
+	}
+	if filter.RoomID != nil {
+		conditions = append(conditions, fmt.Sprintf("b.room_id = $%d", argIdx))
+		args = append(args, *filter.RoomID)
+		argIdx++
+	}
+	if filter.ApproverID != nil {
+		conditions = append(conditions, fmt.Sprintf("EXISTS (SELECT 1 FROM approver_rooms ar WHERE ar.room_id = b.room_id AND ar.approver_id = $%d)", argIdx))
+		args = append(args, *filter.ApproverID)
+		argIdx++
+	}
+	if status := strings.TrimSpace(filter.Status); status != "" {
+		conditions = append(conditions, fmt.Sprintf("b.status = $%d", argIdx))
+		args = append(args, status)
+		argIdx++
+	}
+
+	whereClause := ""
+	if len(conditions) > 0 {
+		whereClause = "WHERE " + strings.Join(conditions, " AND ")
+	}
+
+	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM bookings b %s", whereClause)
+	var total int64
+	if err := r.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	listQuery := fmt.Sprintf(`
+		SELECT b.id, b.user_id, b.room_id, b.purpose, b.start_time, b.end_time, b.status, b.created_at, b.updated_at
+		FROM bookings b
+		%s
+		ORDER BY b.id DESC
+		LIMIT $%d OFFSET $%d
+	`, whereClause, argIdx, argIdx+1)
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, listQuery, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	bookings, err := scanBookings(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return bookings, total, nil
 }
 
 // CheckAvailability memeriksa apakah suatu ruangan tersedia (tidak ada bentrok jadwal dengan status pending/approved).

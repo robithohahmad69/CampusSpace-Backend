@@ -33,6 +33,7 @@ var (
 type RoomService interface {
 	CreateRoom(ctx context.Context, req *model.CreateRoomRequest) (*model.Room, error)
 	GetAllRooms(ctx context.Context) ([]model.Room, error)
+	ListRooms(ctx context.Context, filter model.RoomFilter) (*model.PaginatedResult[model.Room], error)
 	GetRoomByID(ctx context.Context, id int64) (*model.Room, error)
 	UpdateRoom(ctx context.Context, id int64, req *model.UpdateRoomRequest) (*model.Room, error)
 	DeactivateRoom(ctx context.Context, id int64) error
@@ -151,4 +152,20 @@ func (s *roomService) DeactivateRoom(ctx context.Context, id int64) error {
 		return ErrInvalidID
 	}
 	return s.repo.Deactivate(ctx, id)
+}
+
+func (s *roomService) ListRooms(ctx context.Context, filter model.RoomFilter) (*model.PaginatedResult[model.Room], error) {
+	page, limit := model.NormalizePagination(filter.Page, filter.Limit)
+	filter.Page = page
+	filter.Limit = limit
+
+	items, total, err := s.repo.List(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+
+	return &model.PaginatedResult[model.Room]{
+		Items: items,
+		Meta:  model.NewPaginationMeta(page, limit, total),
+	}, nil
 }

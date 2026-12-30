@@ -63,6 +63,10 @@ func (m *mockBookingRepository) GetAll(ctx context.Context) ([]model.Booking, er
 	return nil, nil
 }
 
+func (m *mockBookingRoomRepository) List(ctx context.Context, filter model.RoomFilter) ([]model.Room, int64, error) {
+	return nil, 0, nil
+}
+
 func (m *mockBookingRepository) GetByUserID(ctx context.Context, userID int64) ([]model.Booking, error) {
 	if m.getByUserIDFunc != nil {
 		return m.getByUserIDFunc(ctx, userID)
@@ -82,6 +86,10 @@ func (m *mockBookingRepository) GetByApproverID(ctx context.Context, approverID 
 		return m.getByApproverIDFunc(ctx, approverID)
 	}
 	return nil, nil
+}
+
+func (m *mockBookingRepository) List(ctx context.Context, filter model.BookingFilter) ([]model.Booking, int64, error) {
+	return nil, 0, nil
 }
 
 func (m *mockBookingRepository) CheckAvailability(ctx context.Context, roomID int64, startTime, endTime time.Time, excludeID ...int64) (bool, error) {
@@ -579,4 +587,14 @@ func TestBookingService_ReadPrivacy(t *testing.T) {
 			t.Fatalf("expected admin to succeed, got %v", err)
 		}
 	})
+}
+
+func TestListBookingsPaginatedForActor_InvalidStatus(t *testing.T) {
+	svc := service.NewBookingService(&mockBookingRepository{}, &mockUserRepository{}, &mockBookingRoomRepository{})
+	_, err := svc.ListBookingsPaginatedForActor(context.Background(), 3, "admin", model.BookingFilter{
+		Status: "invalid_status",
+	})
+	if !errors.Is(err, service.ErrInvalidStatus) {
+		t.Errorf("expected ErrInvalidStatus, got %v", err)
+	}
 }

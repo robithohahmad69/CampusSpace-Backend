@@ -83,6 +83,7 @@ type BookingService interface {
 	UpdateBookingStatus(ctx context.Context, bookingID int64, req *model.UpdateBookingStatusRequest) error
 	GetBookingLogs(ctx context.Context, bookingID int64) ([]model.BookingLog, error)
 	ListBookingsForActor(ctx context.Context, actorID int64, actorRole string, filterUserID, filterRoomID *int64) ([]model.Booking, error)
+	ListBookingsPaginatedForActor(ctx context.Context, actorID int64, actorRole string, filter model.BookingFilter) (*model.PaginatedResult[model.Booking], error)
 	GetBookingByIDForActor(ctx context.Context, actorID int64, actorRole string, bookingID int64) (*model.Booking, error)
 	GetBookingLogsForActor(ctx context.Context, actorID int64, actorRole string, bookingID int64) ([]model.BookingLog, error)
 }
@@ -508,4 +509,62 @@ func (s *bookingService) GetBookingLogsForActor(ctx context.Context, actorID int
 		return nil, err
 	}
 	return s.bookingRepo.GetLogsByBookingID(ctx, bookingID)
+}
+
+func (s *bookingService) ListBookingsPaginatedForActor(
+	ctx context.Context,
+	actorID int64,
+	actorRole string,
+	filter model.BookingFilter,
+) (*model.PaginatedResult[model.Booking], error) {
+	if status := strings.TrimSpace(filter.Status); status != "" {
+		if !isValidBookingStatus(status) {
+			return nil, ErrInvalidStatus
+		}
+		filter.Status = status
+	}
+
+	page, limit := model.NormalizePagination(filter.Page, filter.Limit)
+	filter.Page = page
+	filter.Limit = limit
+
+	switch actorRole {
+	case "admin":
+		// Admin bebas memfilter user_id, room_id, dan status
+	case "student":
+		if filter.RoomID != nil {
+			return nil, ErrForbiddenRead
+		}
+		if filter.UserID != nil && *filter.UserID != actorID {
+			return nil, ErrForbiddenRead
+		}
+		filter.UserID = &actorID
+	case "approver":
+		if filter.UserID != nil {
+			return nil, ErrForbiddenRead
+		}
+		if filter.RoomID != nil {
+			assigned, err := s.bookingRepo.IsApproverAssigned(ctx, actorID, *filter.RoomID)
+			if err != nil {
+				return nil, err
+			}
+			if !assigned {
+				return nil, ErrApproverNotAssigned
+			}
+		} else {
+			filter.ApproverID = &actorID
+		}
+	default:
+		return nil, ErrForbiddenRole
+	}
+
+	items, total, err := s.bookingRepo.List(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+
+	return &model.PaginatedResult[model.Booking]{
+		Items: items,
+		Meta:  model.NewPaginationMeta(page, limit, total),
+	}, nil
 }

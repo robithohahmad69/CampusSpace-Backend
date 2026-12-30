@@ -163,12 +163,17 @@ func (h *BookingRoute) CheckAvailability(c *fiber.Ctx) error {
 	})
 }
 
-// GetAllBookings mengambil daftar booking sesuai hak akses role dengan filter opsional tunggal (?user_id=1 atau ?room_id=2).
+// GetAllBookings mengambil daftar booking sesuai hak akses role dengan filter (?user_id=, ?room_id=, ?status=) dan pagination (?page=, ?limit=).
 func (h *BookingRoute) GetAllBookings(c *fiber.Ctx) error {
 	actorID, okID := resolveActorID(c)
 	actorRole, okRole := resolveActorRole(c)
 	if !okID || !okRole {
 		return jsonError(c, fiber.StatusUnauthorized, "Autentikasi diperlukan", nil)
+	}
+
+	page, limit, err := parsePaginationParams(c)
+	if err != nil {
+		return jsonError(c, fiber.StatusBadRequest, err.Error(), nil)
 	}
 
 	queryArgs := c.Request().URI().QueryArgs()
@@ -197,8 +202,19 @@ func (h *BookingRoute) GetAllBookings(c *fiber.Ctx) error {
 		filterRoomID = &roomID
 	}
 
-	bookings, err := h.service.ListBookingsForActor(c.Context(), actorID, actorRole, filterUserID, filterRoomID)
+	filter := model.BookingFilter{
+		UserID: filterUserID,
+		RoomID: filterRoomID,
+		Status: strings.TrimSpace(c.Query("status")),
+		Page:   page,
+		Limit:  limit,
+	}
+
+	result, err := h.service.ListBookingsPaginatedForActor(c.Context(), actorID, actorRole, filter)
 	if err != nil {
+		if errors.Is(err, service.ErrInvalidStatus) {
+			return jsonError(c, fiber.StatusBadRequest, "Parameter status tidak valid (gunakan pending, approved, rejected, atau cancelled)", err.Error())
+		}
 		if errors.Is(err, service.ErrForbiddenRead) ||
 			errors.Is(err, service.ErrApproverNotAssigned) ||
 			errors.Is(err, service.ErrForbiddenRole) {
@@ -207,7 +223,7 @@ func (h *BookingRoute) GetAllBookings(c *fiber.Ctx) error {
 		return jsonError(c, fiber.StatusInternalServerError, "Gagal mengambil daftar reservasi", nil)
 	}
 
-	return jsonSuccess(c, fiber.StatusOK, "Daftar reservasi berhasil diambil", bookings)
+	return jsonSuccess(c, fiber.StatusOK, "Daftar reservasi berhasil diambil", result)
 }
 
 // GetBookingByID mengambil detail satu booking berdasarkan ID sesuai hak akses role (GET /bookings/:id).

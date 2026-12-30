@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/Arvvvii/CampusSpace-Backend/app/model"
 )
@@ -39,6 +41,7 @@ func mapDBError(err error) error {
 type RoomRepository interface {
 	Create(ctx context.Context, room *model.Room) error
 	GetAll(ctx context.Context) ([]model.Room, error)
+	List(ctx context.Context, filter model.RoomFilter) ([]model.Room, int64, error)
 	GetByID(ctx context.Context, id int64) (*model.Room, error)
 	Update(ctx context.Context, room *model.Room) error
 	Deactivate(ctx context.Context, id int64) error
@@ -114,6 +117,78 @@ func (r *roomRepository) GetAll(ctx context.Context) ([]model.Room, error) {
 	}
 
 	return rooms, nil
+}
+
+// List mengambil daftar ruangan dengan dukungan pencarian, filter status aktif, dan pagination.
+func (r *roomRepository) List(ctx context.Context, filter model.RoomFilter) ([]model.Room, int64, error) {
+	page, limit := model.NormalizePagination(filter.Page, filter.Limit)
+	offset := (page - 1) * limit
+
+	conditions := make([]string, 0)
+	args := make([]any, 0)
+	argIdx := 1
+
+	if search := strings.TrimSpace(filter.Search); search != "" {
+		pattern := "%" + search + "%"
+		conditions = append(conditions, fmt.Sprintf("(code ILIKE $%d OR name ILIKE $%d OR building ILIKE $%d)", argIdx, argIdx, argIdx))
+		args = append(args, pattern)
+		argIdx++
+	}
+
+	if filter.IsActive != nil {
+		conditions = append(conditions, fmt.Sprintf("is_active = $%d", argIdx))
+		args = append(args, *filter.IsActive)
+		argIdx++
+	}
+
+	whereClause := ""
+	if len(conditions) > 0 {
+		whereClause = "WHERE " + strings.Join(conditions, " AND ")
+	}
+
+	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM rooms %s", whereClause)
+	var total int64
+	if err := r.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	listQuery := fmt.Sprintf(`
+		SELECT id, code, name, building, capacity, is_active, created_at
+		FROM rooms
+		%s
+		ORDER BY id ASC
+		LIMIT $%d OFFSET $%d
+	`, whereClause, argIdx, argIdx+1)
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, listQuery, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	rooms := make([]model.Room, 0)
+	for rows.Next() {
+		var room model.Room
+		if err := rows.Scan(
+			&room.ID,
+			&room.Code,
+			&room.Name,
+			&room.Building,
+			&room.Capacity,
+			&room.IsActive,
+			&room.CreatedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		rooms = append(rooms, room)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	return rooms, total, nil
 }
 
 // GetByID mengambil satu data ruangan berdasarkan primary key id.

@@ -15,6 +15,7 @@ import (
 type mockRoomRepository struct {
 	createFunc     func(ctx context.Context, room *model.Room) error
 	getAllFunc     func(ctx context.Context) ([]model.Room, error)
+	listFunc       func(ctx context.Context, filter model.RoomFilter) ([]model.Room, int64, error)
 	getByIDFunc    func(ctx context.Context, id int64) (*model.Room, error)
 	updateFunc     func(ctx context.Context, room *model.Room) error
 	deactivateFunc func(ctx context.Context, id int64) error
@@ -32,6 +33,13 @@ func (m *mockRoomRepository) GetAll(ctx context.Context) ([]model.Room, error) {
 		return m.getAllFunc(ctx)
 	}
 	return nil, nil
+}
+
+func (m *mockRoomRepository) List(ctx context.Context, filter model.RoomFilter) ([]model.Room, int64, error) {
+	if m.listFunc != nil {
+		return m.listFunc(ctx, filter)
+	}
+	return nil, 0, nil
 }
 
 func (m *mockRoomRepository) GetByID(ctx context.Context, id int64) (*model.Room, error) {
@@ -196,4 +204,23 @@ func TestDeactivateRoom(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+}
+
+func TestListRooms_Pagination(t *testing.T) {
+	mockRepo := &mockRoomRepository{
+		listFunc: func(ctx context.Context, filter model.RoomFilter) ([]model.Room, int64, error) {
+			if filter.Page != 1 || filter.Limit != 100 {
+				t.Errorf("expected normalized page=1 limit=100, got page=%d limit=%d", filter.Page, filter.Limit)
+			}
+			return []model.Room{{ID: 1, Code: "LAB-01"}}, 205, nil
+		},
+	}
+	svc := service.NewRoomService(mockRepo)
+	res, err := svc.ListRooms(context.Background(), model.RoomFilter{Page: 0, Limit: 999})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.Meta.Total != 205 || res.Meta.TotalPages != 3 {
+		t.Errorf("unexpected meta: %+v", res.Meta)
+	}
 }
